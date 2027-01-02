@@ -1,106 +1,16 @@
-name: Build Free-Drive Android APK
-
-on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-
-permissions:
-  contents: read
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-
-    env:
-      SDK_ROOT: /tmp/android-sdk
-      ANDROID_HOME: /tmp/android-sdk
-      ANDROID_SDK_ROOT: /tmp/android-sdk
-      GODOT_VERSION: 4.2.2-stable
-      GODOT_TPL_DIR: 4.2.2.stable
-
-    steps:
-      - name: Checkout project
-        uses: actions/checkout@v4
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Install Godot
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p /tmp/godot
-          curl -fL -o /tmp/godot/godot.zip \
-            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
-          unzip -q /tmp/godot/godot.zip -d /tmp/godot
-          sudo mv "/tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64" /usr/local/bin/godot
-          sudo chmod +x /usr/local/bin/godot
-
-          curl -fL -o /tmp/godot/templates.tpz \
-            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
-          unzip -q /tmp/godot/templates.tpz -d /tmp/godot/tpz
-          TEMPLATES="$HOME/.local/share/godot/export_templates/${GODOT_TPL_DIR}"
-          mkdir -p "$TEMPLATES"
-          cp /tmp/godot/tpz/templates/* "$TEMPLATES/"
-          test -s "$TEMPLATES/android_debug.apk"
-
-      - name: Install Android SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$SDK_ROOT/cmdline-tools"
-          curl -fL -o /tmp/cmdtools.zip \
-            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
-          mkdir -p /tmp/cmdtools-tmp
-          unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools-tmp
-          mv /tmp/cmdtools-tmp/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
-
-          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
-            "platform-tools" \
-            "platforms;android-33" \
-            "build-tools;33.0.2"
-
-      - name: Create Debug Keystore
-        shell: bash
-        run: |
-          set -euo pipefail
-          keytool -genkeypair -v \
-            -keystore /tmp/debug.keystore \
-            -storetype PKCS12 \
-            -alias androiddebugkey \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -storepass android \
-            -keypass android \
-            -dname "CN=Android Debug,O=Android,C=US"
-          test -s /tmp/debug.keystore
-
-      - name: Import Godot Project
-        shell: bash
-        run: |
-          set -euo pipefail
-          godot --headless --path . --import --quit
-
       - name: Export APK (with PCK fallback)
         timeout-minutes: 25
         shell: bash
         run: |
           set -uo pipefail
           mkdir -p build
-          command -v zip >/dev/null 2>&1 || sudo apt-get update && sudo apt-get install -y zip
+          command -v zip >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y zip)
 
           echo "=== TRYING DIRECT APK EXPORT ==="
           godot --headless --path . --export-debug "Android" build/free-drive.apk > /tmp/export.log 2>&1 || true
           cat /tmp/export.log
+          echo "--- DIRECT EXPORT ERROR SUMMARY ---"
+          grep -iE "error|failed|keystore|sdk|template|gradle|jarsigner|apksigner" /tmp/export.log || true
 
           if [ -s build/free-drive.apk ]; then
             echo "Direct APK export succeeded!"
@@ -116,12 +26,14 @@ jobs:
           echo "=== BUILDING APK FROM TEMPLATE + PCK ==="
           TPL_APK="$HOME/.local/share/godot/export_templates/${GODOT_TPL_DIR}/android_debug.apk"
           cp "$TPL_APK" /tmp/unsigned.apk
+          zip -d /tmp/unsigned.apk 'META-INF/*' >/dev/null 2>&1 || true
 
           mkdir -p /tmp/apk_work/assets
           cp build/free-drive.pck /tmp/apk_work/assets/free-drive.pck
           (cd /tmp/apk_work && zip -q -r /tmp/unsigned.apk assets/free-drive.pck)
 
           BUILD_TOOLS="$SDK_ROOT/build-tools/33.0.2"
+          rm -f /tmp/aligned.apk build/free-drive.apk
           "$BUILD_TOOLS/zipalign" -p -f 4 /tmp/unsigned.apk /tmp/aligned.apk
           "$BUILD_TOOLS/apksigner" sign \
             --ks /tmp/debug.keystore \
@@ -130,13 +42,6 @@ jobs:
             --out build/free-drive.apk \
             /tmp/aligned.apk
 
+          "$BUILD_TOOLS/apksigner" verify --verbose build/free-drive.apk
           test -s build/free-drive.apk
           ls -lh build/free-drive.apk
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: free-drive-apk
-          path: build/free-drive.apk
-          if-no-files-found: error
-          retention-days: 14
