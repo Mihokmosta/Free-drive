@@ -28,6 +28,8 @@ jobs:
 
           if [ ! -d "$SDK_ROOT/cmdline-tools/latest" ]; then
             curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
+            rm -rf /tmp/cmdtools_tmp
+            mkdir -p /tmp/cmdtools_tmp
             unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools_tmp
             mv /tmp/cmdtools_tmp/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
           fi
@@ -45,11 +47,18 @@ jobs:
           GODOT_VER="4.2.2-stable"
           GODOT_TPL_DIR="4.2.2.stable"
           TPL_ZIP="/tmp/templates.zip"
+          TPL_DEST="$HOME/.local/share/godot/export_templates/${GODOT_TPL_DIR}"
 
-          if [ ! -f "$HOME/.local/share/godot/export_templates/${GODOT_TPL_DIR}/android_debug.apk" ]; then
+          if [ ! -f "${TPL_DEST}/android_debug.apk" ]; then
+            rm -rf /tmp/tpl_extract
+            mkdir -p /tmp/tpl_extract "$TPL_DEST"
             curl -fsSL "https://github.com/godotengine/godot/releases/download/${GODOT_VER}/Godot_v${GODOT_VER}_export_templates.tpz" -o "$TPL_ZIP"
             unzip -q "$TPL_ZIP" -d /tmp/tpl_extract
-            mv /tmp/tpl_extract/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TPL_DIR}/"
+            if [ -d /tmp/tpl_extract/templates ]; then
+              mv /tmp/tpl_extract/templates/* "$TPL_DEST/"
+            else
+              mv /tmp/tpl_extract/* "$TPL_DEST/"
+            fi
           fi
 
           if [ ! -f /tmp/debug.keystore ]; then
@@ -71,6 +80,8 @@ jobs:
           set -euo pipefail
           GODOT_VER="4.2.2-stable"
           curl -fsSL "https://github.com/godotengine/godot/releases/download/${GODOT_VER}/Godot_v${GODOT_VER}_linux.x86_64.zip" -o /tmp/godot.zip
+          rm -rf /tmp/godot_bin
+          mkdir -p /tmp/godot_bin
           unzip -q /tmp/godot.zip -d /tmp/godot_bin
           sudo mv "/tmp/godot_bin/Godot_v${GODOT_VER}_linux.x86_64" /usr/local/bin/godot
           chmod +x /usr/local/bin/godot
@@ -95,3 +106,38 @@ jobs:
             ls -lh build/free-drive.apk
             exit 0
           fi
+
+          echo "=== EXPORTING PCK ==="
+          godot --headless --path . --export-pack "Android" build/free-drive.pck > /tmp/pack.log 2>&1 || true
+          cat /tmp/pack.log
+          test -s build/free-drive.pck
+
+          echo "=== BUILDING APK FROM TEMPLATE + PCK ==="
+          TPL_APK="$HOME/.local/share/godot/export_templates/${GODOT_TPL_DIR}/android_debug.apk"
+          cp "$TPL_APK" /tmp/unsigned.apk
+          zip -d /tmp/unsigned.apk 'META-INF/*' >/dev/null 2>&1 || true
+
+          rm -rf /tmp/apk_work
+          mkdir -p /tmp/apk_work/assets
+          cp build/free-drive.pck /tmp/apk_work/assets/free-drive.pck
+          (cd /tmp/apk_work && zip -q -r /tmp/unsigned.apk assets/free-drive.pck)
+
+          BUILD_TOOLS="$SDK_ROOT/build-tools/33.0.2"
+          rm -f /tmp/aligned.apk build/free-drive.apk
+          "$BUILD_TOOLS/zipalign" -p -f 4 /tmp/unsigned.apk /tmp/aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks /tmp/debug.keystore \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out build/free-drive.apk \
+            /tmp/aligned.apk
+
+          "$BUILD_TOOLS/apksigner" verify --verbose build/free-drive.apk
+          test -s build/free-drive.apk
+          ls -lh build/free-drive.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: free-drive-apk
+          path: build/free-drive.apk
