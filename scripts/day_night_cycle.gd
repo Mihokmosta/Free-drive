@@ -11,6 +11,7 @@ var is_raining: bool = false
 func _ready() -> void:
 	if rain_particles:
 		rain_particles.emitting = false
+	update_lighting()
 
 func _process(delta: float) -> void:
 	time_of_day = fmod(time_of_day + delta * cycle_speed, 1.0)
