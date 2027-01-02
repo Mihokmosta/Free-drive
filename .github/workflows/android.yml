@@ -90,54 +90,32 @@ jobs:
           chmod +x /usr/local/bin/godot
           godot --version
 
-      - name: Export APK (with PCK fallback)
+      - name: Configure Godot Editor Settings for Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.config/godot"
+          cat <<EOF > "$HOME/.config/godot/editor_settings-4.tres"
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$SDK_ROOT"
+          export/android/debug_keystore = "/tmp/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+
+      - name: Export APK (Direct Only)
         timeout-minutes: 25
         shell: bash
         run: |
-          set -uo pipefail
+          set -euo pipefail
           mkdir -p build
-          command -v zip >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y zip)
 
-          echo "=== TRYING DIRECT APK EXPORT ==="
-          godot --headless --path . --export-debug "Android" build/free-drive.apk > /tmp/export.log 2>&1 || true
-          cat /tmp/export.log
-          echo "--- PRESET / CONFIG LINES ---"
-          grep -iE "preset|config|keystore|invalid|missing|android|sdk|template|export" /tmp/export.log || true
-          echo "--- DIRECT EXPORT ERROR SUMMARY ---"
-          grep -iE "error|failed|keystore|sdk|template|gradle|jarsigner|apksigner" /tmp/export.log || true
+          echo "=== STARTING DIRECT APK EXPORT ==="
+          godot --headless --path . --export-debug "Android" build/free-drive.apk
 
-          if [ -s build/free-drive.apk ]; then
-            echo "Direct APK export succeeded!"
-            ls -lh build/free-drive.apk
-            exit 0
-          fi
-
-          echo "=== EXPORTING PCK ==="
-          godot --headless --path . --export-pack "Android" build/free-drive.pck > /tmp/pack.log 2>&1 || true
-          cat /tmp/pack.log
-          test -s build/free-drive.pck
-
-          echo "=== BUILDING APK FROM TEMPLATE + PCK ==="
-          TPL_APK="$HOME/.local/share/godot/export_templates/${GODOT_TPL_DIR}/android_debug.apk"
-          cp "$TPL_APK" /tmp/unsigned.apk
-          zip -d /tmp/unsigned.apk 'META-INF/*' >/dev/null 2>&1 || true
-
-          rm -rf /tmp/apk_work
-          mkdir -p /tmp/apk_work/assets
-          cp build/free-drive.pck /tmp/apk_work/assets/free-drive.pck
-          (cd /tmp/apk_work && zip -q -r /tmp/unsigned.apk assets/free-drive.pck)
-
-          BUILD_TOOLS="$SDK_ROOT/build-tools/33.0.2"
-          rm -f /tmp/aligned.apk build/free-drive.apk
-          "$BUILD_TOOLS/zipalign" -p -f 4 /tmp/unsigned.apk /tmp/aligned.apk
-          "$BUILD_TOOLS/apksigner" sign \
-            --ks /tmp/debug.keystore \
-            --ks-pass pass:android \
-            --key-pass pass:android \
-            --out build/free-drive.apk \
-            /tmp/aligned.apk
-
-          "$BUILD_TOOLS/apksigner" verify --verbose build/free-drive.apk
           test -s build/free-drive.apk
           ls -lh build/free-drive.apk
 
