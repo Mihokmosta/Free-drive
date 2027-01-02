@@ -32,10 +32,15 @@ jobs:
             mv /tmp/cmdtools_tmp/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
           fi
 
-          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
+          set +o pipefail
+          (yes || true) | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          (yes || true) | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
             "platform-tools" \
             "platforms;android-33" \
-            "build-tools;33.0.2" >/dev/null
+            "build-tools;33.0.2"
+          SDK_EXIT=$?
+          set -o pipefail
+          test "$SDK_EXIT" -eq 0
 
           GODOT_VER="4.2.2-stable"
           GODOT_TPL_DIR="4.2.2.stable"
@@ -90,6 +95,3 @@ jobs:
             ls -lh build/free-drive.apk
             exit 0
           fi
-
-          echo "=== EXPORTING PCK ==="
-          godot --headless --path . --export-pack "Android" build/free-drive.
